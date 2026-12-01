@@ -1,29 +1,19 @@
-"""Documentation RAG agent with persistent LangGraph conversation memory.
-
-Expected layout:
-    project/
-        .env
-        ingestion.py
-        main.py
-        backend/
-            core.py
-        chroma_db/              # built by ingestion.py
-        chat_checkpoints.sqlite # created automatically
-"""
 
 import atexit
 import sqlite3
 from pathlib import Path
 from typing import Any, Dict, List
+from uuid import uuid4
 
 from dotenv import load_dotenv
-from langchain.agents import create_agent
 from langchain.chat_models import init_chat_model
 from langchain.tools import tool
 from langchain_chroma import Chroma
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_openai import OpenAIEmbeddings
 from langgraph.checkpoint.sqlite import SqliteSaver
+
+from backend.graph import build_agent
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -81,9 +71,9 @@ _db_connection = sqlite3.connect(str(CHECKPOINT_FILE), check_same_thread=False)
 atexit.register(_db_connection.close)
 checkpointer = SqliteSaver(_db_connection)
 
-# create_agent is already implemented with LangGraph; adding a checkpointer
-# enables persistence without manually recreating the agent-tool graph.
-agent = create_agent(
+# Explicit graph: model -> tools -> model, or model -> END.
+# The compiled graph has the same public invocation interface as before.
+agent = build_agent(
     model,
     tools=[retrieve_context],
     system_prompt=system_prompt,
@@ -94,7 +84,7 @@ agent = create_agent(
 def _config(thread_id: str) -> Dict[str, Any]:
     if not isinstance(thread_id, str) or not thread_id.strip():
         raise ValueError("thread_id must be a nonempty string")
-    return {"configurable": {"thread_id": thread_id}}
+    return {"configurable": {"thread_id": thread_id}, "recursion_limit": 20}
 
 
 def _to_text(content: Any) -> str:
@@ -127,19 +117,25 @@ def run_llm(query: str, thread_id: str) -> Dict[str, Any]:
     """
     config = _config(thread_id)
     previous_state = agent.get_state(config)
-    previous_count = len(previous_state.values.get("messages", []))
+    if previous_state.next:
+        raise RuntimeError(
+            "This thread has an unfinished graph run. Start a new conversation "
+            "or clear this one before sending another question."
+        )
 
-    response = agent.invoke(
-        {"messages": [{"role": "user", "content": query}]},
-        config=config,
-    )
-    answer = _to_text(response["messages"][-1].content)
+    # An explicit ID identifies the current turn even as history grows.
+    user_message = HumanMessage(content=query, id=str(uuid4()))
+    response = agent.invoke({"messages": [user_message]}, config=config)
+    messages = response["messages"]
+    final_message = messages[-1]
+    if not isinstance(final_message, AIMessage) or final_message.tool_calls:
+        raise RuntimeError("Graph ended without a final assistant message.")
+    answer = _to_text(final_message.content)
 
-    # With checkpointing, response['messages'] includes prior conversations.
-    # Include source documents ONLY from the just-completed turn.
+    # Collect only sources retrieved after this user message.
+    turn_start = next(i for i, msg in enumerate(messages) if msg.id == user_message.id)
     context_docs = []
-    new_messages = response["messages"][previous_count:]
-    for message in new_messages:
+    for message in messages[turn_start + 1:]:
         if isinstance(message, ToolMessage) and isinstance(message.artifact, list):
             context_docs.extend(message.artifact)
 
@@ -181,8 +177,6 @@ def clear_conversation(thread_id: str) -> None:
 
 
 if __name__ == "__main__":
-    from uuid import uuid4
-
     demo_thread = str(uuid4())
     print(run_llm("What are deep agents?", demo_thread)["answer"])
     print(run_llm("What are their main features?", demo_thread)["answer"])

@@ -3,7 +3,7 @@ name = "5-document-assistant-agent"
 version = "0.1.0"
 description = "Add your description here"
 readme = "README.md"
-requires-python = ">=3.12"
+requires-python = ">=3.12,<3.13"
 
 dependencies = [
     "beautifulsoup4",
@@ -25,12 +25,13 @@ dependencies = [
     "langsmith",
     "pillow",
     "certifi",
-    "langchain-chroma",
-    "chromadb",
+    "langchain-chroma>=1.0,<2.0",
+    "chromadb>=1.0,<2.0",
     "python-dotenv",
     "langchain-tavily",
     "langchain-pinecone",
     "langgraph-checkpoint-sqlite>=3.1.3",
+    "httpx==0.28.1",
 ]
 
 [dependency-groups]
@@ -40,4 +41,5 @@ dev = [
 
 # Equivalent of Pipfile's allow_prereleases = true (uv only)
 [tool.uv]
-prerelease = "allow"
+prerelease = "if-necessary"
+link-mode = "copy"
