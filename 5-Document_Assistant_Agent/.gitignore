@@ -201,3 +201,11 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# LangGraph persistent memory
+chat_checkpoints.sqlite
+chat_checkpoints.sqlite-shm
+chat_checkpoints.sqlite-wal
+
+# Chroma vector database
+chroma_db/
